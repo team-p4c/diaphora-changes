@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "diaphora-changes"
 dynamic = ["version"]
-description = "List the Diaphora matches whose code changed, with the calls, strings, and constants each patch added or removed."
+description = "List the Diaphora matches whose code changed, with the calls, strings, constants and compares each patch added or removed."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "AGPL-3.0-or-later"
@@ -26,6 +26,10 @@ diaphora-changes = "diaphora_changes:main"
 
 [tool.setuptools]
 py-modules = ["diaphora_changes"]
+# The optional Diaphora hook ships as diaphora_changes_hooks/symbol_aware_hooks.py.
+# Run diaphora-changes --hook-path to print where it was installed.
+packages = ["diaphora_changes_hooks"]
+package-dir = { "diaphora_changes_hooks" = "hooks" }
 
 [tool.setuptools.dynamic]
 version = { attr = "diaphora_changes.__version__" }

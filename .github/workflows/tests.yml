@@ -35,3 +35,4 @@ jobs:
         run: |
           python -m pip install .
           diaphora-changes --version
+          diaphora-changes --hook-path

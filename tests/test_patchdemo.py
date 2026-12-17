@@ -1,9 +1,9 @@
 """End-to-end tests on real Diaphora output.
 
-The fixture comes from examples/patchdemo: IDA and Diaphora exported two
-builds of patchdemo.c, and Diaphora diffed them. The export databases are
-trimmed copies: most tables are dropped and the large columns are cleared.
-Rebuild the fixture with examples/patchdemo/build.sh.
+The fixture comes from examples/patchdemo: IDA 9.4 and Diaphora 3.5.1 exported
+two builds of patchdemo.c, and Diaphora diffed them. The export databases are
+trimmed copies: most tables are dropped and the columns that this tool does not
+read are cleared. Rebuild the fixture with examples/patchdemo/build.sh.
 """
 
 from __future__ import annotations
@@ -43,11 +43,12 @@ class PatchDemoTests(unittest.TestCase):
     def matches(self, *args: str) -> dict[str, dict]:
         code, stdout, stderr = self.run_cli("--format", "json", *args)
         self.assertEqual(code, 0, stderr)
-        return {match["left_name"]: match for match in json.loads(stdout)["matches"]}
+        return {m["left_name"] or m["right_name"]: m for m in json.loads(stdout)["matches"]}
 
     def test_patched_functions_and_their_evidence(self) -> None:
         matches = self.matches()
-        self.assertEqual(list(matches), ["_update_entry", "_parse_header", "_type_name", "_main"])
+        self.assertEqual(list(matches), ["_update_entry", "_parse_header", "_read_slot", "_type_name", "_main",
+                                         "_dump_packet", "_report_error"])
         self.assertEqual(matches["_type_name"]["evidence"]["added"], ["_type_name.names"])
         lock = matches["_update_entry"]
         self.assertEqual((lock["left_label"], lock["right_label"]), ("1.0", "1.1"))
@@ -59,6 +60,48 @@ class PatchDemoTests(unittest.TestCase):
         self.assertEqual(bounds["added"], ["_report_error", '"bad payload length"'])
         self.assertEqual(bounds["removed"], [])
         self.assertEqual(bounds["metrics"]["cyclomatic_complexity"], [3, 8])
+        self.assertEqual(bounds["checks_added"], ["cmp 0x100", "cmp reg"])
+        self.assertEqual(lock["evidence"]["checks_added"], ["cmp 0x3f"])
+
+    def test_signedness_fix_with_the_same_counts(self) -> None:
+        match = self.matches()["_read_slot"]
+        self.assertEqual((match["left_bblocks"], match["right_bblocks"]), (3, 3))
+        self.assertEqual(match["evidence"]["cc_swaps"], ["le->ls (signed->unsigned)"])
+        self.assertEqual(match["why"], ["signedness change"])
+
+    def test_lock_and_length_check_fixes_rank_first(self) -> None:
+        matches = list(self.matches().values())
+        self.assertEqual([m["left_name"] for m in matches[:2]], ["_update_entry", "_parse_header"])
+        self.assertGreater(matches[1]["score"], matches[2]["score"])
+        self.assertIn("adds locking", matches[0]["why"])
+        self.assertEqual(list(self.matches("--sort", "suspicious"))[:2], ["_update_entry", "_parse_header"])
+
+    def test_new_and_removed_functions(self) -> None:
+        matches = self.matches("--types", "new,removed")
+        self.assertEqual({name: m["match_type"] for name, m in matches.items()},
+                         {"_dump_packet": "removed", "_report_error": "new"})
+        self.assertIn('"error: %s (%u)\\n"', matches["_report_error"]["evidence"]["added"])
+
+    def test_markdown_has_evidence_and_capped_diffs(self) -> None:
+        code, text, _ = self.run_cli("--format", "md", "--max-hunk-lines", "5")
+        self.assertEqual(code, 0)
+        self.assertIn("| 1 | 6.0 | partial | 1->4 | `_update_entry` | adds locking; adds compare cmp 0x3f |", text)
+        self.assertIn("- Evidence: `+_pthread_mutex_lock", text)
+        section = text[text.index("## 2. _parse_header"):text.index("## 3.")]
+        self.assertIn("```diff", section)
+        self.assertIn("+  if ( (unsigned int)vXXX <= 0x100", self.run_cli("--format", "md")[1])
+        self.assertIn("more diff lines not shown", section)
+        diff = section[section.index("```diff"):section.rindex("```")]
+        self.assertEqual(len(diff.splitlines()), 6)
+
+    def test_html_has_diffs_scores_and_review_boxes(self) -> None:
+        code, page, _ = self.run_cli("--format", "html")
+        self.assertEqual(code, 0)
+        self.assertIn("<summary>pseudocode diff</summary>", page)
+        self.assertIn('class="reviewed"', page)
+        self.assertIn("localStorage", page)
+        self.assertIn('<td data-v="6.0">6.0</td>', page)
+        self.assertIn("signedness change", page)
 
     def test_reverse_order_swaps_added_and_removed(self) -> None:
         evidence = self.matches("--order", "secondary-primary")["_update_entry"]["evidence"]
@@ -93,8 +136,8 @@ class PatchDemoTests(unittest.TestCase):
     def test_addresses_are_not_reported_as_constants(self) -> None:
         database = dc.Export(self.root / "1.1" / "patchdemo.sqlite")
         self.addCleanup(database.close)
-        terms = database.facts("100000670").terms
-        self.assertIn('"%s %u\\n"', terms)
+        terms = database.facts("1000006fc").terms
+        self.assertIn('"%s %u %d\\n"', terms)
         self.assertFalse([term for term in terms if term.startswith("0x")])
         self.assertIsNone(database.facts("deadbeef"))
 
@@ -106,7 +149,8 @@ class PatchDemoTests(unittest.TestCase):
         self.assertIsNone(json.loads(stdout)["matches"][0]["evidence"])
 
         code, _, stderr = self.run_cli("--no-evidence")
-        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(code, 0)
+        self.assertNotIn("note:", stderr)
 
         code, _, stderr = self.run_cli("--evidence", "lock")
         self.assertEqual(code, 2)
@@ -116,8 +160,9 @@ class PatchDemoTests(unittest.TestCase):
         primary = str(self.root / "1.0" / "patchdemo.sqlite")
         code, stdout, stderr = self.run_cli("--format", "json", "--secondary-export", primary)
         self.assertEqual(code, 0)
-        self.assertIn("2 of 2 matches have no row", stderr)
-        self.assertTrue(all(match["evidence"] is None for match in json.loads(stdout)["matches"]))
+        self.assertIn("5 of 7 matches have no row", stderr)
+        matches = {m["left_name"]: m for m in json.loads(stdout)["matches"]}
+        self.assertIsNone(matches["_parse_header"]["evidence"])
 
     def test_export_override(self) -> None:
         moved = self.root / "elsewhere.sqlite"

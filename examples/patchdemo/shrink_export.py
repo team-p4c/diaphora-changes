@@ -1,4 +1,4 @@
-"""Copy a Diaphora export database, dropping most tables and clearing the large columns.
+"""Copy a Diaphora export database, dropping most tables and clearing the columns diaphora-changes does not read.
 
 usage: python3 shrink_export.py <export.sqlite> <output.sqlite>
 """
@@ -11,7 +11,8 @@ from pathlib import Path
 KEEP_TABLES = {"functions", "version"}
 KEEP_COLUMNS = {
     "id", "name", "address", "rva", "nodes", "edges", "instructions", "names",
-    "constants", "cyclomatic_complexity", "loops",
+    "constants", "cyclomatic_complexity", "loops", "mnemonics", "assembly", "clean_assembly",
+    "prototype", "pseudocode", "clean_pseudo",
 }
 
 source, destination = sys.argv[1], sys.argv[2]

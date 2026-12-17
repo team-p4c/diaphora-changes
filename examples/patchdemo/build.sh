@@ -11,7 +11,7 @@ PYTHON="${PYTHON:-python3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 WORK="$(mktemp -d)"
-OUT="$REPO/tests/fixtures/patchdemo"
+OUT="${OUT:-$REPO/tests/fixtures/patchdemo}"
 
 for version in 1.0 1.1; do
 	patched=0

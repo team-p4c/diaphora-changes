@@ -51,6 +51,24 @@ __attribute__((noinline)) void update_entry(int index, int value)
 #endif
 }
 
+__attribute__((noinline)) int read_slot(int index)
+{
+#if PATCHED
+	if ((unsigned)index >= TABLE_SIZE)
+#else
+	if (index >= TABLE_SIZE)
+#endif
+		return -1;
+	return table[index];
+}
+
+#if !PATCHED
+__attribute__((noinline)) void dump_packet(const struct packet *packet)
+{
+	fprintf(stderr, "dump: type %u, %u bytes\n", packet->type, packet->len);
+}
+#endif
+
 __attribute__((noinline)) const char *type_name(int type)
 {
 #if PATCHED
@@ -87,7 +105,10 @@ int main(void)
 	struct packet packet;
 	if (parse_header(buf, size, &packet) != 0)
 		return 1;
+#if !PATCHED
+	dump_packet(&packet);
+#endif
 	update_entry(packet.type, (int)checksum(packet.data, packet.len));
-	printf("%s %u\n", type_name(packet.type), checksum(packet.data, packet.len));
+	printf("%s %u %d\n", type_name(packet.type), checksum(packet.data, packet.len), read_slot(packet.type));
 	return 0;
 }

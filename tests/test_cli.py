@@ -62,7 +62,8 @@ class CliTests(unittest.TestCase):
 
     def test_lists_changed_matches_by_abs_delta(self) -> None:
         first, *rest = self.matches("--name", "^func")
-        self.assertEqual([m["left_name"] for m in rest], ["func_c", "func_a", "func_d", "func_f"])
+        # func_same keeps its BB count. Without exports nothing shows whether it changed, so it stays.
+        self.assertEqual([m["left_name"] for m in rest], ["func_c", "func_a", "func_d", "func_f", "func_same"])
         self.assertEqual(first["match_type"], "partial")
         self.assertEqual((first["left_bblocks"], first["right_bblocks"], first["delta_bblocks"]), (10, 4, -6))
         self.assertEqual((first["delta_pct"], first["left_address"]), (60.0, "0x1010"))
@@ -86,12 +87,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.names("--preset", "major"), ["func_b", "func_c", "func_a", "func_d"])
 
     def test_filters(self) -> None:
-        self.assertEqual(self.names("--types", "partial", "--min-ratio", "0.3", "--max-ratio", "0.9"), ["func_b"])
+        self.assertEqual(self.names("--types", "partial", "--min-ratio", "0.3", "--max-ratio", "0.9"),
+                         ["func_b", "func_same"])
         self.assertEqual(self.names("--delta-sign", "down"), ["func_b", "func_d", "func_f"])
         self.assertEqual(self.names("--name", "QUEUE|cleanup"), ["func_c", "queue_add"])
         self.assertEqual(self.names("--name", "^func_b_renamed$"), ["func_b"])
-        self.assertEqual(self.names("--same-name-only", "--sort", "name"), ["func_a", "func_c", "func_f", "queue_add"])
-        self.assertEqual(self.names("--sort", "ratio")[:2], ["func_c", "func_b"])
+        self.assertEqual(self.names("--same-name-only", "--sort", "name"),
+                         ["func_a", "func_c", "func_f", "func_same", "queue_add"])
+        self.assertEqual(self.names("--sort", "ratio")[:3], ["func_c", "func_same", "func_b"])
         self.assertEqual(self.names("--sort", "relative")[:2], ["func_c", "func_b"])
 
     def test_summary_goes_to_stderr(self) -> None:
@@ -135,11 +138,25 @@ class CliTests(unittest.TestCase):
         sqlite3.connect(self.root / "other.sqlite").close()
         self.assertIn("invalid Diaphora database", self.run_cli(db=self.root / "other.sqlite")[2])
 
+    def test_hook_path(self) -> None:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(dc.main(["--hook-path"]), 0)
+        path = Path(stdout.getvalue().strip())
+        self.assertEqual(path.name, "symbol_aware_hooks.py")
+        self.assertTrue(path.is_file())
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(dc.main([]), 2)
+
+    def test_plugin_metadata_has_the_same_version(self) -> None:
+        metadata = json.loads((Path(__file__).resolve().parents[1] / "ida-plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(metadata["plugin"]["version"], dc.__version__)
+
     def test_path_with_uri_characters(self) -> None:
         odd = self.root / "dir #1 50%" / "r#2.diaphora"
         odd.parent.mkdir()
         odd.write_bytes(self.db.read_bytes())
-        self.assertEqual(len(self.matches(db=odd)), 6)
+        self.assertEqual(len(self.matches(db=odd)), 7)
 
 
 class UnitTests(unittest.TestCase):
@@ -186,10 +203,18 @@ class UnitTests(unittest.TestCase):
         facts = {"1000": (same, moved), "1001": (same, same), "1002": (same, moved)}
         options = dc.parse_options([], cli=False)
         changes = dc.select(items, "primary-secondary", options, lambda a, b: facts[a])
-        self.assertEqual([c.left_name for c in changes], ["f"])
-        self.assertEqual(dc.select(items, "primary-secondary", options), [])
+        # g has no assembly in its export, so nothing rules out a change: it stays, tagged and last.
+        self.assertEqual([(c.left_name, c.tag) for c in changes], [("f", ""), ("g", "asm-only")])
+        self.assertEqual([c.left_name for c in dc.select(items, "primary-secondary", options)], ["f", "g"])
         self.assertEqual(dc.select(items, "primary-secondary", dc.parse_options(["--min-delta", "1"], cli=False),
                                    lambda a, b: facts[a]), [])
+
+    def test_same_bb_count_with_the_same_assembly_is_dropped(self) -> None:
+        asm = dc.normalize_asm("CMP W0, #3\nB.HI loc_1000\nloc_1000:\nRET")
+        moved = dc.normalize_asm("CMP W0, #3\nB.HI loc_2000\nloc_2000:\nRET")
+        items = [("partial", [1, "1", "g", "2", "g", "0.95", "5", "5", ""])]
+        lookup = lambda a, b: (dc.Facts(frozenset({"_f"}), asm=asm), dc.Facts(frozenset({"_f"}), asm=moved))  # noqa: E731
+        self.assertEqual(dc.select(items, "primary-secondary", dc.parse_options([], cli=False), lookup), [])
 
     def test_lone_name_in_many_matches_is_naming_noise(self) -> None:
         old = dc.Facts(frozenset({"_f"}), {"edges": 4})
