@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diaphora-changes"
+dynamic = ["version"]
+description = "List the Diaphora matches whose code changed, with the calls, strings, and constants each patch added or removed."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "AGPL-3.0-or-later"
+authors = [{ name = "Team PAC" }]
+license-files = ["LICENSE"]
+keywords = ["diaphora", "ida", "reverse-engineering", "binary-diffing", "patch-analysis"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+]
+
+[project.urls]
+Repository = "https://github.com/team-p4c/diaphora-changes"
+
+[project.scripts]
+diaphora-changes = "diaphora_changes:main"
+
+[tool.setuptools]
+py-modules = ["diaphora_changes"]
+
+[tool.setuptools.dynamic]
+version = { attr = "diaphora_changes.__version__" }

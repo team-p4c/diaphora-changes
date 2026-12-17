@@ -1,0 +1,29 @@
+{
+  "IDAMetadataDescriptorVersion": 1,
+  "plugin": {
+    "name": "diaphora-changes",
+    "entryPoint": "diaphora_changes_plugin.py",
+    "version": "0.1.0",
+    "description": "List the Diaphora matches whose code changed, with the calls, strings, and constants each patch added or removed.",
+    "license": "AGPL-3.0-or-later",
+    "categories": [
+      "vulnerability-research-and-exploit-development"
+    ],
+    "keywords": [
+      "diaphora",
+      "patch-diffing",
+      "binary-diffing",
+      "patch-analysis"
+    ],
+    "urls": {
+      "repository": "https://github.com/team-p4c/diaphora-changes"
+    },
+    "authors": [
+      {
+        "name": "Team PAC",
+        "email": "161712204+yrudwls@users.noreply.github.com"
+      }
+    ],
+    "idaVersions": ">=9.0"
+  }
+}
